@@ -6,33 +6,30 @@
 
 <!-- simit:badges:end -->
 
-A [flake-parts](https://flake.parts) module that automatically pins your nixpkgs
-flake inputs to revisions where **all** your specified packages have binary cache hits.
-
-Stop waiting for builds. If Hydra (or your binary cache) has already built it,
-`nix-cache-pin` finds the right revision for you.
+A [flake-parts](https://flake.parts) module that pins nixpkgs flake inputs to
+the newest revision where **all** required packages have binary cache hits.
 
 ## Problem
 
-Nixpkgs-unstable moves fast. When you update your flake lock, some packages
-(especially from overlay-heavy attribute sets like `pkgsRocm` or `pkgsCuda`)
-may not yet have cache hits, forcing expensive local builds.
+Nixpkgs-unstable moves fast. Updating your flake lock can leave packages
+(especially in overlay-heavy sets like `pkgsRocm` or `pkgsCuda`) without cache
+hits, forcing expensive local builds.
 
 ## Solution
 
-Declare which packages you need cached, and `nix-cache-pin` will:
+Declare the packages you need cached, and `nix-cache-pin`:
 
-1. **Read channel releases** for nixpkgs channel branches (`nixos-unstable`,
-   `nixos-YY.MM`, `nixpkgs-unstable`, ...), or scan GitHub commits for other branches
-2. **Gate on Hydra** — a channel release is a candidate only when a required
-   build in the channel's own jobset succeeded and none failed or is unfinished;
-   targets Hydra has no evidence for are checked by evaluation
-3. **Verify via narinfo** that packages are actually in the binary cache
-4. **Fall back to scanning** GitHub commits when the channel has no usable evidence
-5. Update your `flake.nix` input pin to the most recent fully-cached revision
-6. Watch optional `wishPackages` and stop when one is ready to promote
-7. Merge pin requirements that target the same flake input into one search
-8. Gate revisions on exact required outputs from the consuming flake
+1. Searches channel releases (`nixos-unstable`, `nixos-YY.MM`,
+   `nixpkgs-unstable`, ...) and falls back to GitHub commits when the channel
+   has no usable evidence; other branches scan GitHub commits directly.
+2. Gates channel releases on Hydra: a release qualifies only when at least one
+   required build in the channel's own jobset succeeded and none failed or are
+   unfinished; targets Hydra has no evidence for are checked by evaluation.
+3. Verifies cache hits via narinfo and updates the `flake.nix` pin to the
+   newest fully-cached revision.
+4. Watches optional `wishPackages` for promotion, merges requirements targeting
+   the same flake input into one search, and gates revisions on exact required
+   outputs from the consuming flake.
 
 ## Quick start
 
@@ -78,7 +75,7 @@ Add `nix-cache-pin` as a flake input and import the module:
 }
 ```
 
-After setting this up, run the pin updater to find cached revisions:
+Find cached revisions, verify pins, or preview an update:
 
 ```sh
 nix run .#cache-pin         # update all pins
@@ -90,16 +87,14 @@ nix run .#cache-pin -- --check-current --json  # machine-readable verification
 nix run .#cache-pin -- --plan                  # read-only JSON update plan
 ```
 
-Plan schema v1 reports revision policy, package and wish evidence, provenance,
-typed diagnostics, and aggregate fail-before-write failures. Blocked plans exit
-non-zero and never update repository files.
+Plan schema v1 includes revision policy, package and wish evidence, provenance,
+typed diagnostics, and aggregated fail-before-write failures. Blocked plans exit
+nonzero without changing repository files.
 
-The pin library writes human diagnostics to stderr. Their styles follow stderr's
+The pin library writes human diagnostics to stderr and styles them for stderr's
 terminal and `NO_COLOR` policy, independently of redirected JSON on stdout.
 
 ## Standalone CLI tools
-
-The project also provides standalone CLI tools that can be used independently:
 
 ```sh
 # Check if store paths are in the binary cache
@@ -117,7 +112,7 @@ nix-eval-store-path --config pin.json --rev <rev> --json
 
 ## Presets
 
-Ready-to-use configurations for common use cases:
+Available presets: `rocm`, `cuda`, `cachyos-kernel`.
 
 ```nix
 cache-pin.pins.rocm = inputs.nix-cache-pin.presets.rocm // {
@@ -132,82 +127,72 @@ cache-pin.pins.cachyos = inputs.nix-cache-pin.presets.cachyos-kernel // {
 };
 ```
 
-Available presets: `rocm`, `cuda`, `cachyos-kernel`.
-
-The `cachyos-kernel` preset ships no binary cache, and evaluation fails until
-you set `caches`. The upstream Lantian cache (`attic.xuyh0120.win/lantian`)
-was shut down after a server compromise
+The `cachyos-kernel` preset ships no binary cache; evaluation fails until you
+set `caches`. The upstream Lantian cache (`attic.xuyh0120.win/lantian`) shut
+down after a server compromise
 ([xddxdd/nix-cachyos-kernel#110](https://github.com/xddxdd/nix-cachyos-kernel/issues/110)),
 `cache.garnix.io` no longer resolves, and `cache.nixos.org` does not carry
-these kernels. Choose a cache you trust; nix-cache-pin rejects any cache URL on
-`attic.xuyh0120.win`. The preset still queries `hydra.lantian.pub`, which only
-reports build status and is never trusted for store paths.
+these kernels. Choose a cache you trust; any cache URL on `attic.xuyh0120.win`
+is rejected. The preset still queries `hydra.lantian.pub` for build status,
+never for store paths.
 
 ## Embedding in your own CLI
 
-For downstream CLIs that wrap `nix-cache-pin`, the module exposes a pure-data
-flake output enumerating the configured pin set:
+The pure-data `cachePinMeta` output lists configured pins without triggering
+validation, even if it would fail:
 
 ```sh
 nix eval --json .#cachePinMeta
 # {"schemaVersion": 4, "pins": {"rocm": {"inputName": "nixpkgs-rocm", ...}, ...}}
 ```
 
-Reading `cachePinMeta` does not trigger validation, so you can list pins even
-when validation would otherwise throw. Use it to:
-
-- Build per-pin subcommands or completions dynamically (no hardcoded names).
-- Render help text that reflects whatever pins the user configured.
-- Drive repo-doctor / CI freshness checks.
-
-`schemaVersion` is the public contract — bumps signal a breaking change.
+Use it for dynamic per-pin subcommands, completions, help, and repo-doctor or
+CI freshness checks. A `schemaVersion` bump signals a breaking change.
 
 ## Pin options
 
-| Option                    | Type                                              | Default                       | Description                                                                                         |
-| ------------------------- | ------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------- |
-| `packages`                | `[str]`                                           | _required_                    | Package attr paths relative to `attrPrefix`                                                         |
-| `wishPackages`            | `[str]`                                           | `[]`                          | Packages to watch and promote to `packages` once built                                              |
-| `consumerFlakeRef`        | `str?`                                            | `null`                        | Flake whose consumer-specific targets should be evaluated                                           |
-| `consumerTargets`         | `{ name = target; }`                              | `{}`                          | Map package names to derivation paths in `consumerFlakeRef`                                         |
-| `requiredConsumerTargets` | `{ label = target; }`                             | `{}`                          | Exact consuming-flake derivations required in addition to `packages`; excluded from Hydra discovery |
-| `inputName`               | `str`                                             | _required_                    | Flake input name to update in `flake.nix`                                                           |
-| `attrPrefix`              | `str`                                             | _required_                    | Top-level nixpkgs attr set (e.g. `pkgsRocm`)                                                        |
-| `pythonPackages`          | `str?`                                            | `"pythonPackages"`            | Python package set; set to `null` for non-Python packages                                           |
-| `caches`                  | `[str]`                                           | `["https://cache.nixos.org"]` | Binary cache URLs to check                                                                          |
-| `hydraJobset`             | `str`                                             | `"nixpkgs/trunk"`             | Hydra jobset for non-channel branches; channel branches derive their own jobset                     |
-| `hydraUrl`                | `str`                                             | `"https://hydra.nixos.org"`   | Hydra instance URL                                                                                  |
-| `hydraJobPattern`         | `str`                                             | `"{jobset}/{pkg}.{arch}"`     | URL template for Hydra job lookups                                                                  |
-| `hydraRevInput`           | `str`                                             | `"nixpkgs"`                   | How to extract rev from Hydra evals                                                                 |
-| `flakeRef`                | `str`                                             | `"github:NixOS/nixpkgs"`      | Flake reference (without revision)                                                                  |
-| `flakeOutput`             | `str`                                             | `"legacyPackages"`            | Flake output attribute for eval                                                                     |
-| `arch`                    | `str?`                                            | current system                | System architecture                                                                                 |
-| `depth`                   | `int`                                             | `15`                          | Number of channel releases, commits or evals to scan                                                |
-| `branch`                  | `str`                                             | `"nixpkgs-unstable"`          | Channel branch whose releases are searched; other names use the commit fallback                     |
-| `branchFallbacks`         | `[str]`                                           | `[]`                          | Branches tried in order when the primary branch has no complete cache hit                           |
-| `skipValidation`          | `bool`                                            | `false`                       | Skip nixpkgs attr path validation                                                                   |
-| `failFast`                | `bool`                                            | `false`                       | Exit on first cache miss                                                                            |
-| `lockOnly`                | `bool`                                            | `false`                       | Update only `flake.lock`, transactionally, leaving the source URL unchanged                         |
-| `verifyClosure`           | `bool`                                            | `false`                       | Require every referenced store path to be available from the configured caches                      |
-| `versionConstraints`      | `{ attr = { target?, taints?, versionAttr?; }; }` | `{}`                          | Per-package version gates                                                                           |
+| Option                    | Type                                              | Default                       | Description                                                                     |
+| ------------------------- | ------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------- |
+| `packages`                | `[str]`                                           | _required_                    | Package attr paths relative to `attrPrefix`                                     |
+| `wishPackages`            | `[str]`                                           | `[]`                          | Watch for promotion to `packages` once built                                    |
+| `consumerFlakeRef`        | `str?`                                            | `null`                        | Flake for evaluating consumer targets                                           |
+| `consumerTargets`         | `{ name = target; }`                              | `{}`                          | Package names → derivation paths in `consumerFlakeRef`                          |
+| `requiredConsumerTargets` | `{ label = target; }`                             | `{}`                          | Exact consumer derivations beyond `packages`, excluded from Hydra discovery     |
+| `inputName`               | `str`                                             | _required_                    | Input to update in `flake.nix`                                                  |
+| `attrPrefix`              | `str`                                             | _required_                    | Top-level nixpkgs attr set (e.g. `pkgsRocm`)                                    |
+| `pythonPackages`          | `str?`                                            | `"pythonPackages"`            | Python package set; `null` for non-Python packages                              |
+| `caches`                  | `[str]`                                           | `["https://cache.nixos.org"]` | Binary cache URLs to check                                                      |
+| `hydraJobset`             | `str`                                             | `"nixpkgs/trunk"`             | Hydra jobset for non-channel branches; channel branches derive their own        |
+| `hydraUrl`                | `str`                                             | `"https://hydra.nixos.org"`   | Hydra instance URL                                                              |
+| `hydraJobPattern`         | `str`                                             | `"{jobset}/{pkg}.{arch}"`     | Hydra job URL template                                                          |
+| `hydraRevInput`           | `str`                                             | `"nixpkgs"`                   | Input for extracting revisions from Hydra evals                                 |
+| `flakeRef`                | `str`                                             | `"github:NixOS/nixpkgs"`      | Flake reference without revision                                                |
+| `flakeOutput`             | `str`                                             | `"legacyPackages"`            | Flake output attribute to evaluate                                              |
+| `arch`                    | `str?`                                            | current system                | System architecture                                                             |
+| `depth`                   | `int`                                             | `15`                          | Channel releases, commits, or evals to scan                                     |
+| `branch`                  | `str`                                             | `"nixpkgs-unstable"`          | Channel branch whose releases are searched; other names use the commit fallback |
+| `branchFallbacks`         | `[str]`                                           | `[]`                          | Ordered alternatives if the primary branch lacks a complete hit                 |
+| `skipValidation`          | `bool`                                            | `false`                       | Skip nixpkgs attr path validation                                               |
+| `failFast`                | `bool`                                            | `false`                       | Exit on first cache miss                                                        |
+| `lockOnly`                | `bool`                                            | `false`                       | Update only `flake.lock` transactionally; keep source URL                       |
+| `verifyClosure`           | `bool`                                            | `false`                       | Require all referenced store paths in configured caches                         |
+| `versionConstraints`      | `{ attr = { target?, taints?, versionAttr?; }; }` | `{}`                          | Per-package version gates                                                       |
 
-Updates are fail-before-write and transactional across `flake.nix`,
-`flake.lock`, and the derived `cache-pin.lock.json` manifest. The lock file is
-the source of truth; the manifest records the selected revision and the
-individual requirements that were merged for each input. It is safe to delete
-and regenerate the manifest by running `cache-pin-update` again.
+Fail-before-write transactions cover `flake.nix`, `flake.lock`, and
+`cache-pin.lock.json`. `flake.lock` is authoritative; `cache-pin.lock.json` is
+derived and records each input's selected revision and individual merged
+requirements. Safely delete and regenerate the manifest with `cache-pin-update`.
 
-Pins with different `inputName` values are never merged, even when they point
-at the same nixpkgs source (for example, independent ROCm and CUDA package
-sets). Pins with the same input are merged only when their evaluator settings
-are compatible; package, wish-package, consumer-target, required-target, and
-version requirements are combined, while conflicting same-label targets or
-settings fail with an actionable error.
+One search per `inputName` merges package, wish-package, consumer-target,
+required-target, and version requirements when evaluator settings agree.
+Conflicting settings or conflicting definitions of the same target label fail
+with an actionable error. Different inputs never merge, even from the same
+nixpkgs source (e.g. ROCm and CUDA).
 
 ## Wish packages
 
-Use `wishPackages` for package attributes you want to require eventually but
-which are not currently built by Hydra or present in your configured caches:
+Use `wishPackages` for future requirements not yet built by Hydra or present
+in your caches:
 
 ```nix
 cache-pin.pins.rocm = {
@@ -219,21 +204,20 @@ cache-pin.pins.rocm = {
 };
 ```
 
-Every update applies a promotion gate before changing the pin:
+On every update, a promotion gate runs before changing the pin:
 
 1. Query Hydra's cheap `latest-finished` endpoint for every wish in parallel.
 2. If none are on Hydra, find the normal target revision.
-3. Check every wish at that revision against all configured binary caches.
-4. Abort with the package names if any wish is built.
+3. Check every wish at that revision against all configured caches.
+4. Abort and name any built wishes.
 
-Move the reported names from `wishPackages` to `packages` and rerun. Required
-and wish lists must be disjoint, and both receive the same attribute-path
-validation.
+Move reported names from `wishPackages` to `packages` and rerun. The lists
+must be disjoint and undergo the same attribute-path validation.
 
 ## Consumer-aware targets
 
-When a package is selected through a consuming flake's host configuration,
-evaluate that exact derivation instead of a bare nixpkgs attribute:
+For packages selected through a consuming flake's host configuration, evaluate
+that exact derivation instead of a bare nixpkgs attribute:
 
 ```nix
 cache-pin.pins.aarch64 = {
@@ -252,34 +236,30 @@ cache-pin.pins.aarch64 = {
 };
 ```
 
-Each candidate is checked with `nix eval --override-input`, so follows,
-overlays, and host-specific package selection are included. `lockOnly` then
-merges the candidate lock graph transactionally and leaves the branch URL in
-`flake.nix` untouched.
+`nix eval --override-input` checks each candidate with follows, overlays, and
+host-specific selections. `lockOnly` merges the candidate lock graph
+transactionally without changing the branch URL in `flake.nix`.
 
-`requiredConsumerTargets` adds exact required gates without treating their
-labels as Hydra jobs or source package attributes. Its labels must be disjoint
-from `packages`, `wishPackages`, and `consumerTargets`, and it requires
-`consumerFlakeRef`.
+`requiredConsumerTargets` requires `consumerFlakeRef` and gates on exact outputs.
+Labels must not overlap `packages`, `wishPackages`, or `consumerTargets` and
+aren't treated as Hydra jobs or source package attributes.
 
 ## Current pin checks
 
-`cache-pin --check-current` reads each grouped input revision from `flake.lock`
-and verifies `packages` plus `requiredConsumerTargets` without searching or
-writing. Consumer targets are evaluated directly from the currently locked
-consuming flake, without `--override-input`, so forked or followed lock pins are
-preserved.
+`cache-pin --check-current` reads grouped revisions from `flake.lock` and
+verifies `packages` and `requiredConsumerTargets` without searching or writing.
+It evaluates consumer targets directly from the currently locked consuming flake
+without `--override-input`, preserving forked or followed lock pins.
 
-Human output lists every label, availability, and store path. `--json` emits
-schema version 1 with `pin`, `input`, `revision`, `allCached`, and per-result
+Human output lists each label, availability, and store path. `--json` emits
+schema v1 with `pin`, `input`, `revision`, `allCached`, and per-result
 `package`, `target`, `storePath`, `availability`, `cache`, and `error` fields.
-Multiple input groups produce an array of these reports. Missing and unknown
-availability both return a nonzero status.
+Multiple input groups produce a report array. Missing or unknown availability
+returns a nonzero status.
 
 ## Version gates
 
-`versionConstraints` lets a pin reject or target revisions by package version
-after cache hits are checked:
+`versionConstraints` filters revisions by package version after cache checks:
 
 ```nix
 cache-pin.pins.cachyos-zen4 = inputs.nix-cache-pin.presets.cachyos-kernel // {
@@ -294,19 +274,17 @@ cache-pin.pins.cachyos-zen4 = inputs.nix-cache-pin.presets.cachyos-kernel // {
 };
 ```
 
-- `target` accepts only versions matching the constraint.
-- `taints` rejects versions matching any listed constraint.
+- `target` requires a matching version; `taints` rejects versions matching any listed constraint.
 - `versionAttr` defaults to `version`.
 - Supported operators: exact, `=`, `!=`, `<`, `<=`, `>`, `>=`, `~`, `^`,
   and comma-separated ranges.
 
 ## Wheel pins
 
-Some packages are only practical as upstream binaries. PyTorch for ROCm or Intel XPU is
-an example: nixpkgs either lacks the variant or would rebuild it from source. A wheel pin
-records exact wheel files and their sha256 hashes in a checked-in JSON sidecar. A
-derivation (for example a `torch-bin`-style package with `autoPatchelfHook`) then consumes
-it with `lib.importJSON`.
+Use upstream wheels when nixpkgs lacks a variant or would rebuild it from
+source, as with PyTorch for ROCm or Intel XPU. Wheel pins record exact files and
+sha256 hashes in a checked-in JSON sidecar. Derivations (such as `torch-bin`-style
+packages with `autoPatchelfHook`) read it with `lib.importJSON`.
 
 ```nix
 cache-pin.wheel-pins.torch-rocm = {
@@ -319,19 +297,16 @@ cache-pin.wheel-pins.torch-rocm = {
 };
 ```
 
-**Resolution.** Each declared package takes the newest version that satisfies its PEP 440
-specifier and local label, then the best-matching wheel tag. Yanked and unhashed files are
-never pinned.
+**Resolution.** For each package, choose the newest version matching its PEP 440
+specifier and local label, then the best-matching wheel tag. Skip yanked or unhashed files.
 
-**Dependencies.** The `Requires-Dist` closure is evaluated for Linux/x86_64/CPython and
-pinned too, except for packages in `providedExternally`. Metadata comes from PEP 658
-(hash-checked). If an index such as download.pytorch.org does not serve PEP 658, the
-`*.dist-info/METADATA` file is read straight out of the remote wheel with HTTP range
-requests, ZIP64 included. That metadata is used only to discover dependencies; Nix
-`fetchurl` still verifies each wheel's sha256.
+**Dependencies.** Evaluate and pin the `Requires-Dist` closure for
+Linux/x86_64/CPython, excluding `providedExternally`. Use hash-checked PEP 658
+metadata when available; otherwise (e.g. on download.pytorch.org) read
+`*.dist-info/METADATA` from the remote wheel via HTTP range requests, including
+ZIP64. Metadata only identifies dependencies; Nix `fetchurl` still verifies each wheel's sha256.
 
-**Conflicts.** There is no backtracking resolver: conflicting requirements fail with both
-origins named.
+**Conflicts.** Fail with both requirement origins; no backtracking.
 
 **Upgrade flow:**
 
@@ -342,40 +317,40 @@ nix run .#cache-pin-wheel-pins                                 # update every wh
 nix flake check                                                # cache-pin-wheel-pins-<name>-coverage
 ```
 
-**Coverage check.** `cache-pin-wheel-pins-<name>-coverage` runs offline. It fails when the
-sidecar is missing or stops satisfying its declaration, for example a constraint changed,
-a package was added, a requirement is left unpinned, a tag is incompatible, or a URL is
-not https (plain http is allowed only to loopback mirrors). `--plan` prints a read-only
-JSON plan, and `flake.wheelPinsMeta` lists the declarations.
+**Coverage check.** `cache-pin-wheel-pins-<name>-coverage` runs offline and fails
+for missing or noncompliant sidecars (e.g. changed constraints, added packages,
+unpinned requirements, incompatible tags, or non-https URLs; plain http is
+for loopback mirrors only). `--plan` prints a read-only JSON plan; `flake.wheelPinsMeta`
+lists declarations.
+
+## Concurrent mutation safety
+
+Writers use rust-nix's nonblocking `flock` guard via the `nix` crate. Contention
+fails; releasing the guard never deletes the persistent
+`nix-cache-pin.mutation.lock` anchor in the Git common directory (or the
+supplied directory for non-Git inputs).
+
+Pin transactions hold one guard through staging and promotion, and nested
+lock/manifest writers reuse it. Standalone declaration, lock, manifest, and
+source-sidecar writers coordinate through the same lock anchor. Writers check
+baseline bytes immediately before replacement and preserve the live file on
+conflict. Editors can ignore the advisory lock: it is not filesystem
+compare-and-swap.
+
+The `nix` crate supplies only Unix locking. Nix CLI subprocesses still handle
+flake and cache operations.
 
 ## Requirements
 
-Runtime dependencies (provided automatically via the generated apps):
-
-- `nix`, `git`, `gh` (GitHub CLI)
+Generated apps provide `nix`, `git`, and `gh` (GitHub CLI) at runtime.
 
 ## CI
 
-Woodpecker CI on Codeberg runs `nix flake check` on every push and pull request to verify module evaluation and the test suite.
+- GitHub Actions (`.github/workflows/ci.yaml`): formatting, `nix flake check`,
+  Cargo tests, Clippy, and `harbor-ci full`.
+- Woodpecker CI on Codeberg (`.woodpecker.yaml`) checks formatting and runs
+  `nix flake check` for module evaluation and tests on every push and pull request.
 
 ## License
 
-MIT
-
-# Concurrent mutation safety
-
-Mutating cache-pin operations use the rust-nix `nix` crate's nonblocking
-`flock` guard. The persistent `nix-cache-pin.mutation.lock` anchor lives in
-the Git common directory (or the supplied directory for non-Git inputs).
-Contention is an error; releasing the guard never deletes the anchor.
-
-Transactional pin application holds one guard across staging and promotion.
-Nested lock/manifest writers receive that guard rather than reacquiring it.
-Standalone declaration, lock, manifest, and source-sidecar writers participate
-in the same coordination. Baseline bytes are checked immediately before
-replacement to detect non-cooperating edits; conflicts preserve the live file.
-An advisory lock cannot exclude editors that ignore it, so this is not a
-filesystem compare-and-swap guarantee.
-
-The `nix` crate supplies Unix locking, not Nix package-manager evaluation.
-Nix CLI subprocesses remain in use for flake and cache operations.
+MIT OR Apache-2.0

@@ -25,7 +25,8 @@ Declare the packages you need cached, and `nix-cache-pin`:
    has no usable evidence; other branches scan GitHub commits directly.
 2. Gates channel releases on Hydra: a release qualifies only when at least one
    required build in the channel's own jobset succeeded and none failed or are
-   unfinished; targets Hydra has no evidence for are checked by evaluation.
+   unfinished; for at most one release with partial Hydra evidence, targets
+   Hydra has no evidence for are checked by evaluation.
 3. Verifies cache hits via narinfo and updates the `flake.nix` pin to the
    newest fully-cached revision.
 4. Watches optional `wishPackages` for promotion, merges requirements targeting
@@ -207,8 +208,10 @@ cache-pin.pins.rocm = {
 
 On every update, a promotion gate runs before changing the pin:
 
-1. Query Hydra's cheap `latest-finished` endpoint for every wish in parallel.
-2. If none are on Hydra, find the normal target revision.
+1. Query Hydra's cheap `latest-finished` endpoint for every wish in parallel,
+   and check whether any wish is already cached at the currently locked
+   revision.
+2. If none are ready, find the normal target revision.
 3. Check every wish at that revision against all configured caches.
 4. Abort and name any built wishes.
 
@@ -302,12 +305,14 @@ cache-pin.wheel-pins.torch-rocm = {
 specifier and local label, then the best-matching wheel tag. Skip yanked or unhashed files.
 
 **Dependencies.** Evaluate and pin the `Requires-Dist` closure for
-Linux/x86_64/CPython, excluding `providedExternally`. Use hash-checked PEP 658
-metadata when available; otherwise (e.g. on download.pytorch.org) read
-`*.dist-info/METADATA` from the remote wheel via HTTP range requests, including
-ZIP64. Metadata only identifies dependencies; Nix `fetchurl` still verifies each wheel's sha256.
+Linux/x86_64/CPython, excluding `providedExternally`. Use PEP 658 metadata when
+available (verifying SHA-256 when the index advertises a hash); otherwise
+(e.g. on download.pytorch.org) read `*.dist-info/METADATA` from the remote wheel
+via HTTP range requests, including ZIP64. Metadata only identifies
+dependencies; Nix `fetchurl` still verifies each wheel's sha256.
 
-**Conflicts.** Fail with both requirement origins; no backtracking.
+**Conflicts.** Fail with the incoming requirement origin and the
+already-pinned version; no backtracking.
 
 **Upgrade flow:**
 

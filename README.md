@@ -7,7 +7,8 @@
 <!-- simit:badges:end -->
 
 A [flake-parts](https://flake.parts) module that pins nixpkgs flake inputs to
-the newest revision where **all** required packages have binary cache hits.
+the newest fully cached candidate it finds where **all** required packages have
+binary cache hits.
 
 ## Problem
 
@@ -165,7 +166,7 @@ CI freshness checks. A `schemaVersion` bump signals a breaking change.
 | `hydraJobset`             | `str`                                             | `"nixpkgs/trunk"`             | Hydra jobset for non-channel branches; channel branches derive their own        |
 | `hydraUrl`                | `str`                                             | `"https://hydra.nixos.org"`   | Hydra instance URL                                                              |
 | `hydraJobPattern`         | `str`                                             | `"{jobset}/{pkg}.{arch}"`     | Hydra job URL template                                                          |
-| `hydraRevInput`           | `str`                                             | `"nixpkgs"`                   | Input for extracting revisions from Hydra evals                                 |
+| `hydraRevInput`           | `str`                                             | `"nixpkgs"`                   | Hydra revision source: named input or `flake` URI                               |
 | `flakeRef`                | `str`                                             | `"github:NixOS/nixpkgs"`      | Flake reference without revision                                                |
 | `flakeOutput`             | `str`                                             | `"legacyPackages"`            | Flake output attribute to evaluate                                              |
 | `arch`                    | `str?`                                            | current system                | System architecture                                                             |
@@ -297,7 +298,7 @@ cache-pin.wheel-pins.torch-rocm = {
 };
 ```
 
-**Resolution.** For each package, choose the newest version matching its PEP 440
+**Resolution.** For each declared package, choose the newest version matching its PEP 440
 specifier and local label, then the best-matching wheel tag. Skip yanked or unhashed files.
 
 **Dependencies.** Evaluate and pin the `Requires-Dist` closure for

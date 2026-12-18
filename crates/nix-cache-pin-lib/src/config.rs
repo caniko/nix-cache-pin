@@ -78,6 +78,91 @@ impl CachePinMeta {
     }
 }
 
+/// Canonical pure-eval Nix arguments for evaluating a flake's `.#cachePinMeta`.
+pub const CACHE_PIN_META_EVAL_ARGS: &[&str] = &[
+    "eval",
+    "--option",
+    "pure-eval",
+    "true",
+    "--no-write-lock-file",
+    "--no-update-lock-file",
+    "--no-allow-import-from-derivation",
+    "--json",
+    ".#cachePinMeta",
+];
+
+/// Map the current Rust compilation target to a Nix system string without
+/// spawning a Nix subprocess.
+pub fn current_system() -> Result<String, crate::error::Error> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        other => {
+            return Err(crate::error::Error::Config(format!(
+                "unsupported architecture for cache-pin: {other}"
+            )));
+        }
+    };
+    let os = match std::env::consts::OS {
+        "linux" => "linux",
+        "macos" => "darwin",
+        other => {
+            return Err(crate::error::Error::Config(format!(
+                "unsupported OS for cache-pin: {other}"
+            )));
+        }
+    };
+    Ok(format!("{arch}-{os}"))
+}
+
+/// Lenient `cachePinMeta` view for listing pins without requiring complete
+/// search/Hydra fields.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct CachePinListMeta {
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: u32,
+    pub pins: BTreeMap<String, PinSummary>,
+}
+
+/// Summary of one pin entry from `cachePinMeta` for inspection and listing.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct PinSummary {
+    #[serde(rename = "inputName")]
+    pub input_name: String,
+    pub packages: Vec<String>,
+    #[serde(default, rename = "wishPackages")]
+    pub wish_packages: Vec<String>,
+    #[serde(default, rename = "consumerFlakeRef")]
+    pub consumer_flake_ref: Option<String>,
+    #[serde(default, rename = "consumerTargets")]
+    pub consumer_targets: BTreeMap<String, String>,
+    #[serde(default, rename = "requiredConsumerTargets")]
+    pub required_consumer_targets: BTreeMap<String, String>,
+    #[serde(default, rename = "lockOnly")]
+    pub lock_only: bool,
+}
+
+impl PinSummary {
+    /// Total number of optional and required consumer targets declared for this pin.
+    #[must_use]
+    pub fn total_consumer_targets(&self) -> usize {
+        self.consumer_targets.len() + self.required_consumer_targets.len()
+    }
+}
+
+impl CachePinListMeta {
+    /// Parse `cachePinMeta` JSON for listing/inspection (schemas 1–4).
+    pub fn from_json(raw: &str) -> Result<Self, CachePinMetaError> {
+        let meta: Self = serde_json::from_str(raw)?;
+        if !(1..=4).contains(&meta.schema_version) {
+            return Err(CachePinMetaError::UnsupportedSchema(u64::from(
+                meta.schema_version,
+            )));
+        }
+        Ok(meta)
+    }
+}
+
 fn default_hydra_max_concurrency() -> u16 {
     DEFAULT_HYDRA_MAX_CONCURRENCY
 }

@@ -28,7 +28,7 @@ pub struct Output {
 }
 
 /// Exact evaluator configuration and typed results retained for every unique probe.
-#[derive(Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ProbeEvidence {
     pub config: crate::config::PinConfig,
     pub current_consumer: bool,

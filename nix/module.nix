@@ -621,9 +621,10 @@ in {
             ++ [cachePinBinaries]
         );
 
-        pinConfigs = mapAttrs (name: pin:
-          pkgs.writeText "cache-pin-${name}.json" (pinToJson system name pin))
-        cfg.pins;
+        pinConfigs =
+          mapAttrs (name: pin:
+            pkgs.writeText "cache-pin-${name}.json" (pinToJson system name pin))
+          cfg.pins;
 
         mkPinApp = name: pin: let
           groupNames = builtins.filter (other: (builtins.getAttr other cfg.pins).inputName == pin.inputName) (builtins.attrNames cfg.pins);
@@ -724,18 +725,20 @@ in {
         sourcePinBinPath = lib.makeBinPath (builtins.attrValues sourcePinUpdateScripts);
 
         # --- wheel-pins: prebuilt wheel pinning (update, check-current, verify) ---
-        wheelPinConfigs = mapAttrs (name: pin:
-          pkgs.writeText "cache-pin-wheel-${name}.json" (builtins.toJSON {
-            inherit name;
-            inherit (pin) indexes packages localVersion pythonVersion platformTags includeRequires providedExternally outputFile;
-          }))
-        cfg.wheel-pins;
+        wheelPinConfigs =
+          mapAttrs (name: pin:
+            pkgs.writeText "cache-pin-wheel-${name}.json" (builtins.toJSON {
+              inherit name;
+              inherit (pin) indexes packages localVersion pythonVersion platformTags includeRequires providedExternally outputFile;
+            }))
+          cfg.wheel-pins;
 
-        wheelPinUpdateScripts = mapAttrs (name: _pin:
-          pkgs.writeShellScriptBin "cache-pin-wheel-pins-${name}" ''
-            exec ${cachePinBinaries}/bin/cache-pin-wheel-pins --config ${wheelPinConfigs.${name}} "$@"
-          '')
-        cfg.wheel-pins;
+        wheelPinUpdateScripts =
+          mapAttrs (name: _pin:
+            pkgs.writeShellScriptBin "cache-pin-wheel-pins-${name}" ''
+              exec ${cachePinBinaries}/bin/cache-pin-wheel-pins --config ${wheelPinConfigs.${name}} "$@"
+            '')
+          cfg.wheel-pins;
 
         mkWheelPinCoverage = name: pin: let
           inFlake = "${self}/${pin.outputFile}";
@@ -754,9 +757,10 @@ in {
             touch "$out"
           '';
 
-        wheelPinCoverageChecks = lib.mapAttrs' (name: pin:
-          lib.nameValuePair "cache-pin-wheel-pins-${name}-coverage" (mkWheelPinCoverage name pin))
-        cfg.wheel-pins;
+        wheelPinCoverageChecks =
+          lib.mapAttrs' (name: pin:
+            lib.nameValuePair "cache-pin-wheel-pins-${name}-coverage" (mkWheelPinCoverage name pin))
+          cfg.wheel-pins;
 
         wheelPinAllUpdate = pkgs.writeShellScriptBin "cache-pin-wheel-pins" ''
           set -euo pipefail
@@ -791,23 +795,23 @@ in {
       in {
         apps =
           (lib.mapAttrs' (name: drv:
-            lib.nameValuePair "cache-pin-${name}" {
-              type = "app";
-              program = "${drv}/bin/cache-pin-${name}";
-            })
-          pinApps)
+              lib.nameValuePair "cache-pin-${name}" {
+                type = "app";
+                program = "${drv}/bin/cache-pin-${name}";
+              })
+            pinApps)
           // (lib.mapAttrs' (name: drv:
-            lib.nameValuePair "cache-pin-source-pins-${name}" {
-              type = "app";
-              program = "${drv}/bin/cache-pin-source-pins-${name}";
-            })
-          sourcePinUpdateScripts)
+              lib.nameValuePair "cache-pin-source-pins-${name}" {
+                type = "app";
+                program = "${drv}/bin/cache-pin-source-pins-${name}";
+              })
+            sourcePinUpdateScripts)
           // (lib.mapAttrs' (name: drv:
-            lib.nameValuePair "cache-pin-wheel-pins-${name}" {
-              type = "app";
-              program = "${drv}/bin/cache-pin-wheel-pins-${name}";
-            })
-          wheelPinUpdateScripts)
+              lib.nameValuePair "cache-pin-wheel-pins-${name}" {
+                type = "app";
+                program = "${drv}/bin/cache-pin-wheel-pins-${name}";
+              })
+            wheelPinUpdateScripts)
           // lib.optionalAttrs (cfg.wheel-pins != {}) {
             cache-pin-wheel-pins = {
               type = "app";
